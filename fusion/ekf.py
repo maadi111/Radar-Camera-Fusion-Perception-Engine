@@ -262,7 +262,7 @@ class ExtendedKalmanFilter:
 
         # EKF linearisation about current state
         H = self._H_radar_jacobian(self.x)
-        self._apply_update(z, H, R, innovation_wrap_idx=1)
+        self._apply_update(z, H, R, innovation_wrap_idx=1, h_x=self._h_radar(self.x))
 
         # Mark source
         if self.source == SourceStatus.CAMERA_ONLY:
@@ -282,6 +282,7 @@ class ExtendedKalmanFilter:
         H: NDArray,
         R: NDArray,
         innovation_wrap_idx: int | None,
+        h_x: NDArray | None = None,
     ) -> None:
         """
         Standard EKF correction step:
@@ -296,13 +297,18 @@ class ExtendedKalmanFilter:
         ----------
         innovation_wrap_idx : index in the innovation vector whose value
                               should be wrapped to (−π, π].  None = no wrap.
+        h_x                 : predicted measurement h(x).  Required for nonlinear
+                              models (radar); defaults to H @ x, which is only
+                              exact for the linear camera model.
         """
         S = H @ self.P @ H.T + R
         K = self.P @ H.T @ np.linalg.inv(S)
 
-        # Innovation — for radar we use the nonlinear h(x); for camera
-        # the linear term H@x equals h(x) so this is consistent.
-        h_x = H @ self.x  # linear approximation around current state
+        # Innovation y = z - h(x).  H @ x equals h(x) only for the linear camera
+        # model; for radar (range/azimuth) the caller must pass the nonlinear h(x),
+        # otherwise the predicted azimuth collapses to 0 for every target.
+        if h_x is None:
+            h_x = H @ self.x
         y = z - h_x
 
         # Wrap azimuth innovation to (−π, π]

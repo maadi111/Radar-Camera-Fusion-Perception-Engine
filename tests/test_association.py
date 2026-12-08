@@ -114,14 +114,25 @@ class TestCostMatrix:
     def test_mahalanobis_vs_euclidean_ordering(self):
         """
         With an elongated uncertainty covariance, Mahalanobis distance
-        orders two equidistant points differently from Euclidean distance.
+        orders two points differently from Euclidean distance.
 
-        Setup
-        -----
-        Query point:  q = (0, 0)
-        Point A:      a = (2, 0)    – along the high-variance axis
-        Point B:      b = (0, 1)    – along the low-variance axis
+        Query q = (0, 0); A = (2, 0) lies along the high-variance axis,
+        B = (0, 1) along the low-variance axis; P = diag(4, 0.25).
 
-        Covariance:   P = diag(4, 0.25)
-        Euclidean:    d(q,a)=2 < d(q,b)=1 … wait, b is closer Euclidean.
-        Ma
+        Euclidean:   d(q,A) = 2 > d(q,B) = 1   -> B is closer
+        Mahalanobis: d(q,A) = 1 < d(q,B) = 2   -> A is closer
+        """
+        q = [(0.0, 0.0)]
+        dets = [(2.0, 0.0), (0.0, 1.0)]  # A, B
+        P = [np.diag([4.0, 0.25])]
+
+        euclid_only = CostMatrixBuilder(mahalanobis_weight=0.0, euclidean_weight=1.0)
+        maha_only = CostMatrixBuilder(mahalanobis_weight=1.0, euclidean_weight=0.0)
+
+        c_euclid = euclid_only.build(q, dets)
+        c_maha = maha_only.build(q, dets, predicted_covariances=P)
+
+        assert int(np.argmin(c_euclid[0])) == 1, "Euclidean should prefer B"
+        assert int(np.argmin(c_maha[0])) == 0, "Mahalanobis should prefer A"
+        assert c_maha[0, 0] == pytest.approx(1.0, abs=1e-6)
+        assert c_maha[0, 1] == pytest.approx(2.0, abs=1e-6)

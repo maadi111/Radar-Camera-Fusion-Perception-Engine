@@ -27,7 +27,7 @@ def draw_radar_view(
 
     Parameters
     ----------
-    detections : list of RadarDetection (range, azimuth_deg, radial_velocity, snr)
+    detections : list of RadarDetection (range, azimuth, radial_velocity, snr)
     width, height : output image size in pixels
     max_range  : maximum range to display (metres)
     fov_deg    : total azimuth field of view (degrees)
@@ -63,7 +63,7 @@ def draw_radar_view(
     # Draw detections
     for det in detections:
         r   = float(getattr(det, "range", 0.0))
-        az  = float(getattr(det, "azimuth_deg", 0.0))
+        az  = float(getattr(det, "azimuth", 0.0))
         rv  = float(getattr(det, "radial_velocity", 0.0))
         snr = float(getattr(det, "snr", 10.0))
 

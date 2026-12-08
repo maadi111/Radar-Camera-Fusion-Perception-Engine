@@ -17,7 +17,7 @@ position, velocity, and trajectory.
                                     coordinate transform (radar→ref→camera→image)
                                                     │
                                                     ▼
-                                    temporal alignment (nearest timestamp)
+                                    temporal alignment (live / synthetic streams)
                                                     │
                                                     ▼
                                     data association (gating + Hungarian)
@@ -50,80 +50,100 @@ or a different dataset means implementing one class — nothing downstream chang
 ## Run it
 
 ```bash
-pip install numpy scipy opencv-python PyYAML ultralytics
+pip install -r requirements.txt
 
-# 1. Real camera detections (YOLO) over all 546 frames
-python scripts/run_real_yolo.py
-# -> writes data/processed/real_yolo_detections.json  (3525 vehicle detections)
+sh scripts/fetch_astyx.sh                  # ~620 MB -> data/raw/astyx_hires2019
+python scripts/run_real_yolo.py            # YOLOv8n over 546 frames -> data/processed/real_yolo_detections.json
+python scripts/run_eval_real.py            # camera vs radar vs fusion -> output/real_summary.json
 
-# 2. Full real evaluation: camera-only vs radar-only vs fusion (EKF)
-python scripts/run_eval_real.py --max-frames 546 --viz
-# -> prints the measured table, writes output/real_summary.json + output/viz_*.jpg
+python scripts/run_fusion.py --mode synthetic   # synthetic end-to-end demo (split-screen mp4)
+pytest                                          # 32 tests
 ```
 
-## Measured results (real data, Astyx HiRes2019, 543 frames)
+## Measured results (real data, Astyx HiRes2019, 546 frames)
 
-Road-plane position error vs real 3D ground truth:
+**Protocol.** Targets are the labelled vehicles (Car/Truck/Bus/Trailer) that fall inside the
+camera image at 5-70 m — 2,522 targets.
+Each mode produces a set of (x, y) estimates per frame; estimates are matched to targets with the
+Hungarian algorithm under a 4 m gate. Precision = matched / estimates,
+recall = matched / targets, position error is measured on matched pairs only.
+Frames are scored independently (see *Data caveats*).
 
-| mode | RMSE (m) | MAE (m) | n |
-|------|----------|---------|---|
-| Camera-only (monocular flat-road) | 18.00 | 11.49 | 228 |
-| Radar-only (nearest real return) | 16.86 | 10.39 | 543 |
-| **Fusion (EKF: radar + camera)** | **16.74** | **10.41** | 543 |
+| mode | estimates | matched | precision | recall | RMSE (m) | median (m) | range bias (m) |
+|------|----------:|--------:|----------:|-------:|---------:|-----------:|---------------:|
+| Camera, flat-road foot-point | 917 | 185 | 0.20 | 0.07 | 2.74 | 2.78 | -0.74 |
+| Camera, box-width range | 2,946 | 1,022 | 0.35 | 0.41 | 2.42 | 2.24 | -0.95 |
+| Radar clusters (DBSCAN) | 13,754 | 2,345 | 0.17 | 0.93 | 1.75 | 1.59 | -1.02 |
+| **Fusion (radar + camera, EKF)** | 2,946 | 1,499 | 0.51 | 0.59 | 1.92 | 1.69 | -1.20 |
 
-**Honest interpretation.** Fusion is marginally better than radar-only on RMSE
-and equal on MAE. That is expected on this dataset: radar is already the strong
-range/position sensor, while a monocular camera provides only weak flat-road
-depth (and only 228 of 543 frames yield a valid monocular estimate). The value
-of fusion here is robustness and velocity — the EKF maintains the track when one
-sensor drops out (the `CAMERA_ONLY / RADAR_ONLY / CAMERA_RADAR /
-PREDICTION_ONLY` source states) and smooths the velocity estimate, which a
-single-sensor per-frame estimate cannot. We deliberately do **not** present a
-fabricated "fusion wins by 3×" table — the numbers above are measured as-is.
+RMSE by range bin (5–20 / 20–40 / 40–70 m): camera-width 2.4 / 2.5 / 2.4 · radar 1.5 / 1.7 / 1.9 · fusion 1.8 / 1.9 / 2.0.
+
+**How to read this.**
+
+* Radar alone localises best and has the highest recall, but it has no idea what a vehicle is:
+  it emits ~25 clusters per frame (guard-rails, buildings, poles), so only 17 % of them are vehicles.
+* Fusion keeps only radar clusters that a camera box confirms (bearing gate + range agreement with the
+  box-width range cue, solved by Hungarian). Compared with radar alone it cuts false alarms about
+  4.7× (13,754 → 2,946 estimates) and triples precision (0.17 → 0.51); compared with camera alone it
+  improves precision, recall and position error (RMSE 2.42 → 1.92 m).
+* The range bias is negative for every mode because radar returns and box foot-points sit on the
+  *rear* of a vehicle while labels are box centres (~half a car length).
+* Flat-road monocular range is poor here (recall 0.07): ground height under labelled vehicles varies by
+  roughly ±0.8 m, so the flat-plane assumption breaks. The box-width cue is a stronger camera baseline,
+  which is why both are reported.
+
+### Data caveats
+
+* **No timestamps, no continuity.** Astyx frames are snapshots: the median nearest-vehicle jump
+  between consecutive frames is ~3.8 m (up to 26 m). Cross-frame tracking and timing statistics
+  cannot be measured on this data, so the real-data evaluation is per frame. The EKF is used as a
+  measurement-level fusion step (radar range/azimuth, then a bearing-only camera update).
+* The temporal pieces (`synchronization/`, `MultiObjectTracker`, source-status dropout handling) are
+  exercised only on the synthetic stream (`scripts/run_fusion.py`).
+* Ground truth only contains labelled objects in camera view; radar clusters outside any label count
+  as false alarms even when they are real (non-labelled) vehicles.
 
 ## Repository layout
 
 ```
-configs/            camera/radar/calibration/fusion params
-perception/
-  camera/           detector (YOLO) + tracker (ByteTrack-style, persistent IDs)
-  radar/            data_source.py  <-- the seam (Astyx + synthetic sources)
-                    processor.py, detector.py (DSP/CFAR pipeline)
-calibration/        astro_calibration.py  (real K + R/t + ref-COS transforms)
-coordinates/        radar→ref→camera→image transforms
-synchronization/    temporal_alignment.py (nearest-timestamp)
 association/        gating, cost matrix (Mahalanobis), Hungarian
-fusion/             kalman.py, ekf.py (CV model, radar+camera measurement models),
-                    fusion_engine.py
-tracking/           track.py, multi_object_tracker.py (source states, ID mgmt)
-visualization/      camera / radar / fused split-screen views
+calibration/        camera intrinsics, radar-camera extrinsics
+coordinates/        radar -> reference -> camera -> image transforms
+deployment/         ONNX export
 evaluation/         detection / tracking / fusion metrics
-deployment/         onnx export
-scripts/            run_real_yolo.py, run_eval_real.py, run_camera.py,
-                    run_radar.py, run_fusion.py, evaluate.py
-tests/              pytest suites (coordinates, association, EKF, temporal)
+fusion/             kalman.py, ekf.py (radar polar + camera position models), fusion_engine.py
+perception/camera/  YOLO detector + ByteTrack-style tracker
+perception/radar/   data_source.py (the seam), astyx.py (real data), synthetic.py, CFAR pipeline
+synchronization/    nearest-timestamp alignment with motion propagation
+tracking/           multi-object tracker with sensor-source states
+visualization/      camera / radar / fused split-screen views
+scripts/            fetch_astyx.sh, run_real_yolo.py, run_eval_real.py, run_fusion.py, ...
+tests/              coordinates, association, EKF regression, Astyx loader
+docs/ARCHITECTURE.md
 ```
 
-## Roadmap status
+The `RadarDataSource` seam is unchanged: swapping to a live FMCW radar means implementing one class
+(`AstyxRadarSource` is the dataset example).
 
-**All phases are DONE and verified on real Astyx HiRes2019 data.** See
-[`PHASES.md`](PHASES.md) for per-phase measured results and
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the specification.
+## Status
 
-| Phase | Focus | Status |
-|-------|-------|--------|
-| 0  | Spec & architecture | **DONE** (`docs/ARCHITECTURE.md`) |
-| 1  | Camera perception (YOLO+tracker) | **DONE** (real YOLO, 3525 dets) |
-| 2  | Radar pipeline | **DONE** (real Astyx returns) |
-| 3–4| Calibration & coordinate transform | **DONE** (real K + R/t verified) |
-| 5  | Temporal synchronization | **DONE** (mean lag 2 ms) |
-| 6  | Data association (gating+Hungarian) | **DONE** (675 real pairs) |
-| 7  | EKF fusion | **DONE** (measured table) |
-| 8  | Sensor-failure source states | **DONE** (dropout demo) |
-| 9  | Visualization | **DONE** (`output/demo.mp4` split-screen) |
-| 10 | Evaluation | **DONE** (detection metrics vs GT) |
-| 11 | Challenging-env / dropout tests | **DONE** (fusion 3.70 m vs cam-only 10.08 m through dropout) |
-| 12 | ONNX / TensorRT / Jetson | **DONE** (ONNX exported 12.85 MB; TRT path documented) |
-```
+| Area | Status | Evidence |
+|------|--------|----------|
+| Camera perception (YOLOv8n) | working | 3,892 vehicle detections over 546 frames |
+| Radar point-cloud loading + clustering | working | 1.19 M real returns, DBSCAN clusters |
+| Calibration / coordinate chain | working | tests + projection of labelled vehicles into the image |
+| Association (gating + Hungarian) | working | tests; used by the real-data fusion |
+| EKF fusion | working | tests; radar innovation bug fixed (see below) |
+| Real-data evaluation | working | table above, `output/real_summary.json` |
+| Synthetic end-to-end demo | runs | smoke test only: synthetic camera and radar are not geometrically linked |
+| Temporal tracking / dropout on real data | **not possible** | Astyx has no timestamps or continuity |
+| ONNX / TensorRT | export script only | not benchmarked on a Jetson |
 
+### Notable fixes in this revision
 
+* Restored the package layout (files had been committed flat) and finished two truncated files
+  (`association/hungarian.py`, `tests/test_association.py`).
+* **EKF radar update used `H·x` as the predicted measurement**, which makes the predicted azimuth 0° for
+  every target; it now uses the nonlinear `h(x)`. Before the fix, fused estimates landed a median 5 m
+  away from the radar cluster they were fused with.
+* `CostMatrixBuilder` accepts plain tuples; `RadarDetection.azimuth` is used consistently.

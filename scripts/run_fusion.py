@@ -34,7 +34,7 @@ import numpy as np
 from perception.camera.detector import SyntheticDetector
 from perception.radar.synthetic import SyntheticRadarSource
 from synchronization.temporal_alignment import TemporalAligner
-from association.gating import SpatialGater
+from association.gating import SpatialGate
 from association.hungarian import HungarianAssociation
 from association.cost_matrix import CostMatrixBuilder
 from fusion.fusion_engine import FusionEngine
@@ -106,10 +106,10 @@ def main() -> None:
     cam_h, cam_w = 480, 640
 
     # Components
-    detector = SyntheticDetector(n_objects=args.n_cars)
-    radar    = SyntheticRadarSource(n_targets=args.n_cars)
-    aligner  = TemporalAligner(max_time_diff=dt * 1.5)
-    gater    = SpatialGater(gate_distance=15.0)
+    detector = SyntheticDetector(image_width=cam_w, image_height=cam_h, num_vehicles=args.n_cars)
+    radar    = SyntheticRadarSource({"synthetic": {"num_vehicles": args.n_cars, "update_rate_hz": args.fps}})
+    aligner  = TemporalAligner(max_dt=dt * 1.5)
+    gater    = SpatialGate(max_distance_m=15.0)
     matcher  = HungarianAssociation()
     cost_builder = CostMatrixBuilder()
     engine   = FusionEngine()
@@ -159,7 +159,7 @@ def main() -> None:
         rad_dets = radar.get_detections(timestamp=timestamp)
 
         # --- Temporal alignment ---
-        aligned = aligner.align(cam_dets, rad_dets, timestamp)
+        aligned = aligner.align(cam_dets, timestamp, rad_dets, timestamp)
 
         # --- World positions from camera ---
         cam_world = _camera_world_positions_from_dets(cam_dets, cam_w, cam_h)
@@ -172,8 +172,8 @@ def main() -> None:
                 cam_positions = [(cam_world[d.track_id][0], cam_world[d.track_id][1])
                                  for d in cam_dets if d.track_id in cam_world]
                 rad_positions = [
-                    (rd.range * math.cos(math.radians(rd.azimuth_deg)),
-                     rd.range * math.sin(math.radians(rd.azimuth_deg)))
+                    (rd.range * math.cos(math.radians(rd.azimuth)),
+                     rd.range * math.sin(math.radians(rd.azimuth)))
                     for rd in rad_dets
                 ]
                 if cam_positions and rad_positions:
@@ -184,7 +184,7 @@ def main() -> None:
                         if ri < len(cam_ids):
                             associations.append((cam_ids[ri], ci))
             except Exception as exc:
-                pass  # association optional in demo
+                print(f"[run_fusion] association skipped at frame {frame_idx}: {exc!r}")
 
         # --- EKF fusion step ---
         fused_states = engine.step(
@@ -219,7 +219,7 @@ def main() -> None:
                 composite = viewer.render(frame, cam_dets, rad_dets, fused_states)
                 writer.write(composite)
             except Exception as exc:
-                pass  # visualisation errors are non-fatal
+                print(f"[run_fusion] render failed at frame {frame_idx}: {exc!r}")
 
     if writer is not None:
         writer.release()

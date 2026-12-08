@@ -47,7 +47,7 @@ def main() -> None:
             print(
                 f"{timestamp:8.3f}  "
                 f"{det.range:10.2f}  "
-                f"{det.azimuth_deg:10.2f}  "
+                f"{det.azimuth:10.2f}  "
                 f"{det.radial_velocity:12.3f}  "
                 f"{det.snr:8.1f}"
             )

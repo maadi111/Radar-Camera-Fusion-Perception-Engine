@@ -96,4 +96,26 @@ class HungarianAssociation:
         for r, c in zip(row_ind, col_ind):
             cost = cost_matrix[r, c]
             if cost < self._max_cost:
-                result.matched_pairs.append((int
+                result.matched_pairs.append((int(r), int(c)))
+                result.total_cost += float(cost)
+                matched_tracks.add(int(r))
+                matched_dets.add(int(c))
+            else:
+                logger.debug("pair (%d, %d) rejected: cost %.3f >= %.3f", r, c, cost, self._max_cost)
+
+        result.unmatched_tracks = [i for i in range(n_t) if i not in matched_tracks]
+        result.unmatched_dets = [j for j in range(n_d) if j not in matched_dets]
+        return result
+
+    # ------------------------------------------------------------------
+    def assign(self, cost_matrix: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Convenience wrapper returning only the accepted (rows, cols) index arrays.
+
+        Pairs gated out (INF_COST) or above ``max_cost`` are dropped, so both
+        arrays are empty when the matrix is empty or fully gated.
+        """
+        result = self.solve(cost_matrix)
+        if not result.matched_pairs:
+            return np.empty(0, dtype=int), np.empty(0, dtype=int)
+        rows, cols = zip(*result.matched_pairs)
+        return np.asarray(rows, dtype=int), np.asarray(cols, dtype=int)

@@ -32,13 +32,17 @@ def world_to_image(
     fx: float = 500.0, fy: float = 500.0,
     cx: float = 320.0, cy: float = 240.0,
     camera_height: float = 1.5,   # metres above road
-    pitch_deg: float = -5.0,       # camera tilt downward
+    pitch_deg: float = -5.0,       # negative = camera tilted downward
 ) -> tuple:
-    """Very simple pinhole projection (no distortion)."""
-    pitch = math.radians(pitch_deg)
-    # Rotate world point into camera frame
-    yc =  wy * math.cos(pitch) + camera_height * math.sin(pitch)
-    zc = -wy * math.sin(pitch) + camera_height * math.cos(pitch)
+    """Pinhole projection of a road-level point (no distortion).
+
+    Axes: ``wx`` = lateral offset (positive = right of the camera),
+    ``wy`` = forward distance along the road.  The camera sits
+    ``camera_height`` above the road and is pitched down by ``-pitch_deg``.
+    """
+    down = -math.radians(pitch_deg)           # downward tilt, radians
+    zc = wy * math.cos(down) + camera_height * math.sin(down)   # depth along optical axis
+    yc = -wy * math.sin(down) + camera_height * math.cos(down)  # image-down offset
     xc = wx
 
     if zc <= 0.0:
@@ -120,8 +124,9 @@ class TestRadarToWorldToCamera:
 
     @pytest.mark.parametrize("r, az", [(25.0, 10.0), (40.0, -20.0), (15.0, 5.0)])
     def test_full_chain_produces_valid_pixel(self, r, az):
-        wx, wy = polar_to_cartesian(r, az)
-        uv = world_to_image(wx, wy)
+        x_fwd, y_left = polar_to_cartesian(r, az)
+        # radar/world frame is (forward, left); the camera helper wants (right, forward)
+        uv = world_to_image(-y_left, x_fwd)
         # For reasonable forward-facing scenarios the pixel should be valid
         assert uv is not None, f"Projection returned None for r={r}, az={az}"
         u, v = uv

@@ -68,6 +68,8 @@ class CostMatrixBuilder:
         -------
         cost : (n_tracks, n_detections) float64 array
         """
+        track_positions = [np.asarray(p, dtype=np.float64) for p in track_positions]
+        detection_positions = [np.asarray(p, dtype=np.float64) for p in detection_positions]
         n_t = len(track_positions)
         n_d = len(detection_positions)
 
@@ -77,7 +79,7 @@ class CostMatrixBuilder:
         cost = np.full((n_t, n_d), INF_COST, dtype=np.float64)
 
         for i, tp in enumerate(track_positions):
-            P_pos = predicted_covariances[i] if predicted_covariances else None
+            P_pos = predicted_covariances[i] if predicted_covariances is not None else None
 
             for j, dp in enumerate(detection_positions):
                 # Check gate matrix first

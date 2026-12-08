@@ -176,7 +176,7 @@ class FusionEngine:
                 rad_idx = cam_to_radar[tid]
                 if 0 <= rad_idx < len(radar_dets):
                     rd = radar_dets[rad_idx]
-                    ekf.update_radar(rd.range, rd.azimuth_deg)
+                    ekf.update_radar(rd.range, rd.azimuth)
                     radar_used.add(rad_idx)
 
             self._refresh_state(state, ekf, timestamp, cam_det.class_id)
@@ -188,7 +188,7 @@ class FusionEngine:
             # Spawn or update a radar-only track
             obj_id = self._find_or_spawn_radar_track(rd, timestamp)
             ekf = self._filters[obj_id]
-            ekf.update_radar(rd.range, rd.azimuth_deg)
+            ekf.update_radar(rd.range, rd.azimuth)
             self._refresh_state(self._states[obj_id], ekf, timestamp, class_id=0)
 
         # ---- 5. Age & deactivate prediction-only tracks ---------------------
@@ -294,7 +294,7 @@ class FusionEngine:
         best_id: Optional[int] = None
         best_dist = float("inf")
 
-        rd_pos = _radar_to_xy(rd.range, rd.azimuth_deg)
+        rd_pos = _radar_to_xy(rd.range, rd.azimuth)
 
         for obj_id, ekf in self._filters.items():
             if obj_id in self._states:
